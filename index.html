@@ -362,6 +362,96 @@
 </style>
 </head>
 <body>
+<!-- VV 帳號登入（vvdouble-shopline 每人一組帳號；後端查名單與工具權限） -->
+<style>
+#vvGate{position:fixed;inset:0;z-index:99999;background:#F4F5F7;display:flex;align-items:center;justify-content:center;font-family:"Noto Sans TC",system-ui,-apple-system,"Segoe UI",sans-serif;color:#1F2430}
+#vvGate.off{display:none}
+#vvGate .g-card{background:#fff;border-radius:12px;box-shadow:0 1px 3px rgba(16,24,40,.08);padding:26px 24px;width:min(340px,90vw)}
+#vvGate .g-t{font-size:15px;font-weight:700;margin:0 0 14px}
+#vvGate input{display:block;width:100%;box-sizing:border-box;font:inherit;font-size:13px;padding:9px 11px;border:1px solid #DDE1E7;border-radius:8px;margin:0 0 9px;background:#fff;color:#1F2430}
+#vvGate input:focus{outline:none;border-color:#1F2430}
+#vvGate .g-btn{display:block;width:100%;font:inherit;font-size:13px;font-weight:600;padding:10px;border:0;border-radius:8px;background:#1F2430;color:#fff;cursor:pointer}
+#vvGate .g-btn:disabled{opacity:.55;cursor:default}
+#vvGate .g-row{display:flex;justify-content:space-between;align-items:center;margin-top:10px;font-size:12px}
+#vvGate .g-link{background:none;border:0;padding:0;font:inherit;font-size:12px;color:#5B6372;cursor:pointer;text-decoration:underline}
+#vvGate .g-msg{font-size:12px;color:#C2410C;min-height:16px;margin:2px 0 8px}
+#vvGate .g-who{font-size:12.5px;color:#5B6372;margin:0 0 12px;word-break:break-all}
+</style>
+<div id="vvGate">
+  <div class="g-card">
+    <div class="g-t" id="vvGateTitle">登入</div>
+    <div id="vvGateLogin">
+      <input type="email" id="vvGateEmail" placeholder="信箱" autocomplete="username">
+      <input type="password" id="vvGatePw" placeholder="密碼" autocomplete="current-password">
+      <div class="g-msg" id="vvGateMsg"></div>
+      <button class="g-btn" id="vvGateBtn">登入</button>
+      <div class="g-row"><button class="g-link" id="vvGateForgot">忘記密碼</button><span></span></div>
+    </div>
+    <div id="vvGateNo" style="display:none">
+      <div class="g-who" id="vvGateWho"></div>
+      <div class="g-msg" id="vvGateNoMsg">這個帳號沒有這個工具的權限</div>
+      <button class="g-btn" id="vvGateSwitch">換帳號登入</button>
+    </div>
+  </div>
+</div>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script>
+/* VVAuth：VVAuth.ready(fn) 登入且有權限後呼叫；VVAuth.call(action, payload) 呼叫後端（自動帶 ID token 與工具代號） */
+var VVAuth = (function(){
+  var TOOL = 'restock';
+  var FN = 'https://asia-east1-vvdouble-shopline.cloudfunctions.net/tools';
+  var CFG = { apiKey: 'AIzaSyCFko3GsOnQA2WTJSf4KtHKb-hbn650vps', authDomain: 'vvdouble-shopline.firebaseapp.com', databaseURL: 'https://vvdouble-shopline-default-rtdb.asia-southeast1.firebasedatabase.app', projectId: 'vvdouble-shopline', appId: '1:850773404357:web:741da68635e4f815d79eac' };
+  if (!firebase.apps.length) firebase.initializeApp(CFG);
+  var auth = firebase.auth();
+  var me = null, waiters = [], fired = false;
+  function el(id){ return document.getElementById(id); }
+  function msg(t){ el('vvGateMsg').textContent = t || ''; }
+  function showLogin(){ me = null; el('vvGate').classList.remove('off'); el('vvGateLogin').style.display = ''; el('vvGateNo').style.display = 'none'; el('vvGateTitle').textContent = '登入'; }
+  function showNo(email, t){ me = null; el('vvGate').classList.remove('off'); el('vvGateLogin').style.display = 'none'; el('vvGateNo').style.display = ''; el('vvGateTitle').textContent = '沒有權限'; el('vvGateWho').textContent = email || ''; el('vvGateNoMsg').textContent = t || '這個帳號沒有這個工具的權限'; }
+  async function post(action, payload){
+    var u = auth.currentUser; if (!u) throw new Error('請先登入');
+    var tk = await u.getIdToken();
+    var r = await fetch(FN, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tk }, body: JSON.stringify(Object.assign({ action: action, tool: TOOL }, payload || {})) });
+    var j = await r.json().catch(function(){ return {}; });
+    if (r.status === 401 || r.status === 403) { if (action !== 'me') showNo(u.email, j.error); }
+    if (!r.ok) { var e = new Error(j.error || ('HTTP ' + r.status)); e.status = r.status; throw e; }
+    return j;
+  }
+  auth.onAuthStateChanged(async function(u){
+    if (!u) { showLogin(); return; }
+    try {
+      var j = await post('me');
+      if (!j.user || !j.user.tools || !j.user.tools[TOOL]) { showNo(u.email); return; }
+      me = j.user; el('vvGate').classList.add('off');
+      if (!fired) { fired = true; waiters.forEach(function(f){ try { f(me); } catch (e) { console.error(e); } }); }
+    } catch (e) { showNo(u.email, e.status === 401 ? '這個帳號不在名單裡或已停用' : ('連線失敗：' + e.message)); }
+  });
+  el('vvGateBtn').addEventListener('click', async function(){
+    var em = el('vvGateEmail').value.trim(), pw = el('vvGatePw').value;
+    if (!em || !pw) { msg('請填信箱和密碼'); return; }
+    el('vvGateBtn').disabled = true; msg('');
+    try { await auth.signInWithEmailAndPassword(em, pw); el('vvGatePw').value = ''; }
+    catch (e) { msg(({ 'auth/invalid-credential': '信箱或密碼錯誤', 'auth/wrong-password': '信箱或密碼錯誤', 'auth/user-not-found': '信箱或密碼錯誤', 'auth/invalid-email': '信箱格式不對', 'auth/user-disabled': '這個帳號已停用', 'auth/too-many-requests': '錯太多次，請稍後再試' })[e.code] || '登入失敗'); }
+    finally { el('vvGateBtn').disabled = false; }
+  });
+  el('vvGatePw').addEventListener('keydown', function(e){ if (e.key === 'Enter') el('vvGateBtn').click(); });
+  el('vvGateEmail').addEventListener('keydown', function(e){ if (e.key === 'Enter') el('vvGatePw').focus(); });
+  el('vvGateForgot').addEventListener('click', async function(){
+    var em = el('vvGateEmail').value.trim(); if (!em) { msg('先填信箱'); return; }
+    try { await auth.sendPasswordResetEmail(em); } catch (e) {}
+    msg('如果這個信箱有帳號，設定密碼的信已寄出');
+  });
+  el('vvGateSwitch').addEventListener('click', function(){ auth.signOut(); });
+  return {
+    ready: function(f){ if (me && fired) f(me); else waiters.push(f); },
+    call: post,
+    user: function(){ return me; },
+    signOut: function(){ return auth.signOut(); }
+  };
+})();
+</script>
+
 <div class="container">
 
   <header>
@@ -856,13 +946,8 @@ async function runAISearch() {
   const query = document.getElementById('aiQuery').value.trim();
   if (!query) return;
 
-  // 取得 API Key (沿用 VV 工具習慣)
-  let apiKey = sessionStorage.getItem('anthropic_api_key');
-  if (!apiKey) {
-    apiKey = prompt('請輸入 Anthropic API Key (只在本次瀏覽分頁記住):');
-    if (!apiKey) return;
-    sessionStorage.setItem('anthropic_api_key', apiKey);
-  }
+  const apiKey = null; // 金鑰在後端，登入後直接用
+  try { sessionStorage.removeItem('anthropic_api_key'); } catch (e) {}
 
   const goBtn = document.getElementById('aiGoBtn');
   const status = document.getElementById('aiStatus');
@@ -961,31 +1046,8 @@ ${nameList}`;
 
 // 呼叫 Claude API
 async function callClaude(apiKey, prompt, maxTokens) {
-  const headers = new Headers();
-  headers.append('Content-Type', 'application/json');
-  headers.append('x-api-key', apiKey);
-  headers.append('anthropic-version', '2023-06-01');
-  headers.append('anthropic-dangerous-direct-browser-access', 'true');
-
-  const response = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      model: 'claude-sonnet-4-20250514',
-      max_tokens: maxTokens,
-      messages: [{ role: 'user', content: prompt }]
-    })
-  });
-
-  if (!response.ok) {
-    const err = await response.text();
-    // 401 清掉錯誤的 key
-    if (response.status === 401) sessionStorage.removeItem('anthropic_api_key');
-    throw new Error('API 回傳 ' + response.status + ': ' + err.slice(0, 200));
-  }
-
-  const data = await response.json();
-  return data.content[0].text;
+  const data = await VVAuth.call('ai', { prompt: prompt, max_tokens: maxTokens });
+  return ((data.content || [])[0] || {}).text || '';
 }
 
 // ========== 下載 Excel ==========
